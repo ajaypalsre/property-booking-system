@@ -1,0 +1,11 @@
+Options -Indexes
+
+<FilesMatch "(?i)^(\.env.*|\.gitignore|database\.sql|README\.md|create-admin\.php)$">
+    Require all denied
+</FilesMatch>
+
+RewriteEngine On
+
+RewriteRule (^|/)\.git(/|$) - [F,L]
+
+RewriteRule ^(config|classes)/ - [F,L]

@@ -1,0 +1,23 @@
+# Database credentials
+/config/database.php
+
+# Uploaded property images
+/uploads/*
+!/uploads/.htaccess
+
+# Environment files
+.env
+.env.*
+
+# Sensitive files
+create-admin.php
+test-db.php
+*.log
+
+# IDE files
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db

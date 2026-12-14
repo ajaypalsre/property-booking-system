@@ -1,427 +1,142 @@
 <?php
 
-error_reporting(E_ALL);
-ini_set('display_errors', 1);
+require_once 'config/database.php';
+require_once 'classes/Property.php';
 
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
+$db = new Database();
+$conn = $db->connect();
 
-require 'db.php';
+$property = new Property($conn);
 
-function response($status, $message) {
-    header('Content-Type: application/json');
-    echo json_encode([
-        'status' => $status,
-        'message' => $message
-    ]);
-    exit;
-}
-
-if (isset($_POST['action'])) {
-
-    $action = $_POST['action'];
-
-    // REGISTER
-    if ($action === 'register') {
-
-        $name = trim($_POST['name'] ?? '');
-        $email = trim($_POST['email'] ?? '');
-        $phone = trim($_POST['phone'] ?? '');
-        $password = $_POST['password'] ?? '';
-        $courses = $_POST['courses'] ?? [];
-
-        if (strlen($name) < 3) {
-            response(false, 'Name must have at least 3 characters');
-        }
-
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            response(false, 'Invalid email');
-        }
-
-        if (!preg_match('/^[0-9]{10}$/', $phone)) {
-            response(false, 'Invalid phone number');
-        }
-
-        if (strlen($password) < 8) {
-            response(false, 'Password must have 8 characters');
-        }
-
-        if (!is_array($courses) || count($courses) === 0) {
-            response(false, 'Select at least one course');
-        }
-
-        $stmt = $conn->prepare(
-            "SELECT id FROM users WHERE email = ?"
-        );
-        $stmt->bind_param("s", $email);
-        $stmt->execute();
-
-        if ($stmt->get_result()->num_rows > 0) {
-            response(false, 'Email already exists');
-        }
-
-        // Image upload
-        $fileName = null;
-
-        if (isset($_FILES['profile_pic']) &&
-            $_FILES['profile_pic']['error'] === UPLOAD_ERR_OK) {
-
-            $file = $_FILES['profile_pic'];
-
-            if ($file['size'] > 2 * 1024 * 1024) {
-                response(false, 'Image must be under 2 MB');
-            }
-
-            $finfo = new finfo(FILEINFO_MIME_TYPE);
-            $mime = $finfo->file($file['tmp_name']);
-
-            $types = [
-                'image/jpeg' => 'jpg',
-                'image/png' => 'png',
-                'image/webp' => 'webp'
-            ];
-
-            if (!isset($types[$mime])) {
-                response(false, 'Invalid image format');
-            }
-
-            if (!is_dir('uploads')) {
-                mkdir('uploads', 0755, true);
-            }
-
-            $fileName = bin2hex(random_bytes(16))
-                      . '.' . $types[$mime];
-
-            if (!move_uploaded_file(
-                $file['tmp_name'],
-                'uploads/' . $fileName
-            )) {
-                response(false, 'Image upload failed');
-            }
-        }
-
-        $hashedPassword = password_hash(
-            $password,
-            PASSWORD_DEFAULT
-        );
-
-        try {
-            $conn->begin_transaction();
-
-            $stmt = $conn->prepare(
-                "INSERT INTO users
-                (name, email, phone, password, profile_pic)
-                VALUES (?, ?, ?, ?, ?)"
-            );
-
-            $stmt->bind_param(
-                "sssss",
-                $name,
-                $email,
-                $phone,
-                $hashedPassword,
-                $fileName
-            );
-
-            $stmt->execute();
-
-            $userId = $conn->insert_id;
-
-            $courseStmt = $conn->prepare(
-                "INSERT INTO user_courses (user_id, course_id)
-                 SELECT ?, id FROM courses WHERE id = ?"
-            );
-
-            foreach ($courses as $courseId) {
-                $courseId = (int)$courseId;
-
-                $courseStmt->bind_param(
-                    "ii",
-                    $userId,
-                    $courseId
-                );
-
-                $courseStmt->execute();
-
-                if ($courseStmt->affected_rows !== 1) {
-                    throw new Exception('Invalid course selected');
-                }
-            }
-
-            $conn->commit();
-
-            response(true, 'Registration successful');
-
-        } catch (Throwable $e) {
-            $conn->rollback();
-
-            if ($fileName && file_exists('uploads/' . $fileName)) {
-                unlink('uploads/' . $fileName);
-            }
-
-            response(false, 'Registration failed');
-        }
-    }
-
-    // LOGIN
-    if ($action === 'login') {
-
-        $email = trim($_POST['email'] ?? '');
-        $password = $_POST['password'] ?? '';
-
-        $stmt = $conn->prepare(
-            "SELECT id, password FROM users WHERE email = ?"
-        );
-
-        $stmt->bind_param("s", $email);
-        $stmt->execute();
-
-        $user = $stmt->get_result()->fetch_assoc();
-
-        if ($user && password_verify($password, $user['password'])) {
-
-            session_regenerate_id(true);
-
-            $_SESSION['user_id'] = $user['id'];
-
-            response(true, 'Login successful');
-        }
-
-        response(false, 'Invalid email or password');
-    }
-
-    // UPDATE PROFILE
-    if ($action === 'update') {
-
-        if (!isset($_SESSION['user_id'])) {
-            response(false, 'Please login first');
-        }
-
-        $userId = $_SESSION['user_id'];
-        $name = trim($_POST['name'] ?? '');
-        $phone = trim($_POST['phone'] ?? '');
-        $email = trim($_POST['email'] ?? '');
-
-        if (strlen($name) < 3 ||
-            !filter_var($email, FILTER_VALIDATE_EMAIL) ||
-            !preg_match('/^[0-9]{10}$/', $phone)) {
-            response(false, 'Please enter valid details');
-        }
-
-        $stmt = $conn->prepare(
-            "SELECT id FROM users WHERE email = ? AND id != ?"
-        );
-        $stmt->bind_param("si", $email, $userId);
-        $stmt->execute();
-
-        if ($stmt->get_result()->num_rows > 0) {
-            response(false, 'Email already exists');
-        }
-
-        $stmt = $conn->prepare(
-            "UPDATE users SET name=?, email=?, phone=? WHERE id=?"
-        );
-
-        $stmt->bind_param(
-            "sssi",
-            $name,
-            $email,
-            $phone,
-            $userId
-        );
-
-        $stmt->execute();
-
-        response(true, 'Profile updated successfully');
-    }
-
-    // LOGOUT
-    if ($action === 'logout') {
-
-        $_SESSION = [];
-        session_destroy();
-
-        response(true, 'Logged out successfully');
-    }
-
-    response(false, 'Invalid action');
-}
-?>
-
-<?php
-
-$user = null;
-$userCourses = [];
-
-if (isset($_SESSION['user_id'])) {
-
-    $id = $_SESSION['user_id'];
-
-    $stmt = $conn->prepare(
-        "SELECT id, name, email, phone, profile_pic
-         FROM users WHERE id = ?"
-    );
-
-    $stmt->bind_param("i", $id);
-    $stmt->execute();
-
-    $user = $stmt->get_result()->fetch_assoc();
-
-    if ($user) {
-        $stmt = $conn->prepare(
-            "SELECT c.course_name
-             FROM user_courses uc
-             JOIN courses c ON c.id = uc.course_id
-             WHERE uc.user_id = ?"
-        );
-
-        $stmt->bind_param("i", $id);
-        $stmt->execute();
-
-        $result = $stmt->get_result();
-
-        while ($row = $result->fetch_assoc()) {
-            $userCourses[] = $row['course_name'];
-        }
-    }
-}
-
-$courses = $conn->query(
-    "SELECT id, course_name FROM courses"
-);
+$properties = $property->getActiveProperties();
 
 ?>
 
 <!DOCTYPE html>
-<html>
+<html lang="en">
+
 <head>
-    <title>Student CRUD</title>
+
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Property Booking System</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+          rel="stylesheet">
+
+    <style>
+
+        .property-image {
+            height: 230px;
+            object-fit: cover;
+        }
+
+        .property-card {
+            transition: 0.3s;
+        }
+
+        .property-card:hover {
+            transform: translateY(-5px);
+        }
+
+    </style>
+
 </head>
-<body>
 
-<?php if ($user): ?>
+<body class="bg-light">
 
-    <h2>Welcome, <?= htmlspecialchars($user['name']) ?></h2>
+<nav class="navbar navbar-dark bg-dark">
 
-    <?php if ($user['profile_pic']): ?>
-        <img src="uploads/<?= htmlspecialchars($user['profile_pic']) ?>"
-             width="100" alt="Profile picture">
-    <?php endif; ?>
+    <div class="container">
 
-    <h3>Dashboard</h3>
+        <a class="navbar-brand" href="index.php">
+            Property Booking System
+        </a>
 
-    <p>Name: <?= htmlspecialchars($user['name']) ?></p>
-    <p>Email: <?= htmlspecialchars($user['email']) ?></p>
-    <p>Phone: <?= htmlspecialchars($user['phone']) ?></p>
+    </div>
 
-    <p>Courses:
-        <?= htmlspecialchars(implode(', ', $userCourses)) ?>
-    </p>
+</nav>
 
-    <h3>Edit Profile</h3>
+<div class="container py-5">
 
-    <form class="ajaxForm">
+    <div class="text-center mb-5">
 
-        <input type="hidden" name="action" value="update">
+        <h1>Find Your Perfect Stay</h1>
 
-        <input type="text" name="name"
-               value="<?= htmlspecialchars($user['name']) ?>"
-               required>
+        <p class="text-muted">
+            Explore our available properties.
+        </p>
 
-        <input type="email" name="email"
-               value="<?= htmlspecialchars($user['email']) ?>"
-               required>
+    </div>
 
-        <input type="text" name="phone"
-               value="<?= htmlspecialchars($user['phone']) ?>"
-               required>
+    <div class="row g-4">
 
-        <button type="submit">Update Profile</button>
+        <?php if ($properties->num_rows > 0): ?>
 
-    </form>
+            <?php while ($row = $properties->fetch_assoc()): ?>
 
-    <br>
+                <div class="col-md-6 col-lg-4">
 
-    <form class="ajaxForm">
-        <input type="hidden" name="action" value="logout">
-        <button type="submit">Logout</button>
-    </form>
+                    <div class="card property-card shadow-sm h-100">
 
-<?php else: ?>
+                        <img
+                            src="uploads/<?= htmlspecialchars(basename($row['image'])) ?>"
+                            class="card-img-top property-image"
+                            alt="<?= htmlspecialchars($row['name']) ?>"
+                        >
 
-    <h2>Student Registration</h2>
+                        <div class="card-body">
 
-    <form class="ajaxForm" enctype="multipart/form-data">
+                            <h5 class="card-title">
 
-        <input type="hidden" name="action" value="register">
+                                <?= htmlspecialchars($row['name']) ?>
 
-        <input type="text" name="name"
-               placeholder="Name" required>
+                            </h5>
 
-        <br><br>
+                            <p class="card-text text-muted">
 
-        <input type="email" name="email"
-               placeholder="Email" required>
+                                <?= htmlspecialchars(
+                                    substr($row['description'], 0, 120)
+                                ) ?>
 
-        <br><br>
+                            </p>
 
-        <input type="text" name="phone"
-               placeholder="Phone number" required>
+                        </div>
 
-        <br><br>
+                        <div class="card-footer bg-white border-0">
 
-        <input type="password" name="password"
-               placeholder="Password" required>
+                            <a href="property-details.php?id=<?= (int) $row['id'] ?>"
+                               class="btn btn-primary w-100">
 
-        <br><br>
+                                View Details
 
-        <select name="courses[]" multiple required>
-            <?php while ($course = $courses->fetch_assoc()): ?>
+                            </a>
 
-                <option value="<?= (int)$course['id'] ?>">
-                    <?= htmlspecialchars($course['course_name']) ?>
-                </option>
+                        </div>
+
+                    </div>
+
+                </div>
 
             <?php endwhile; ?>
-        </select>
 
-        <br><br>
+        <?php else: ?>
 
-        <input type="file" name="profile_pic"
-               accept="image/jpeg,image/png,image/webp">
+            <div class="alert alert-info text-center">
 
-        <br><br>
+                No properties available.
 
-        <button type="submit">Register</button>
+            </div>
 
-    </form>
+        <?php endif; ?>
 
-    <hr>
+    </div>
 
-    <h2>Login</h2>
-
-    <form class="ajaxForm">
-
-        <input type="hidden" name="action" value="login">
-
-        <input type="email" name="email"
-               placeholder="Email" required>
-
-        <br><br>
-
-        <input type="password" name="password"
-               placeholder="Password" required>
-
-        <br><br>
-
-        <button type="submit">Login</button>
-
-    </form>
-
-<?php endif; ?>
-
-<script src="app.js"></script>
+</div>
 
 </body>
+
 </html>
