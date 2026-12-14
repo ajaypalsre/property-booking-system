@@ -30,6 +30,14 @@ $currentPage = basename($_SERVER['PHP_SELF']);
 
     <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
 
+    <script>
+        $.ajaxSetup({
+            headers: {
+                'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')
+            }
+        });
+    </script>
+
     <style>
 
         body {

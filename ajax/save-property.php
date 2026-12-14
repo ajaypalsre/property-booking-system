@@ -86,7 +86,8 @@ if (
     $allowedTypes = [
         'image/jpeg' => 'jpg',
         'image/png'  => 'png',
-        'image/webp' => 'webp'
+        'image/webp' => 'webp',
+        'image/jfif' => 'jfif'
     ];
 
     $mimeType = mime_content_type($file['tmp_name']);

@@ -336,7 +336,9 @@ function updateBookingStatus(id, status) {
 
             id: id,
 
-            status: status
+            status: status,
+
+            csrf_token: $('meta[name="csrf-token"]').attr('content')
 
         },
 
